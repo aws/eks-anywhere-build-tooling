@@ -120,32 +120,30 @@ func controlPlaneJoin() error {
 		args = append(args, "settings.kubernetes.server-key="+kubeletTlsConfig.KubeletServingPrivateKey)
 	}
 
-	cmd = exec.Command(utils.ApiclientBinary, args...)
-	if err := cmd.Run(); err != nil {
-		return errors.Wrap(err, "configuring kubelet for TLS bootstrap")
-	}
-
-	err = waitForActiveKubelet()
-	if err != nil {
-		return errors.Wrap(err, "Error waiting for kubelet to come up")
-	}
-
-	if kmsReadiness != nil {
-		if err := kmsReadiness.wait(localApiServerReadinessEndpoint, 5*time.Minute); err != nil {
-			return errors.Wrap(err, "waiting for the local API after kubelet registration")
+	startKubelet := func() error {
+		if err := exec.Command(utils.ApiclientBinary, args...).Run(); err != nil {
+			return errors.Wrap(err, "configuring kubelet for TLS bootstrap")
 		}
+		return waitForActiveKubelet()
+	}
+
+	if kmsReadiness == nil {
+		err = startKubelet()
+	} else {
+		var restoreEndpoint func() error
 		if initialAPIServer != kubeletAPIServer {
-			fmt.Println("Local API is ready; restoring the kubeadm-selected kubelet endpoint")
-			if err := exec.Command(utils.ApiclientBinary, "set", "kubernetes.api-server="+kubeletAPIServer).Run(); err != nil {
-				return errors.Wrap(err, "restoring the kubeadm-selected kubelet endpoint")
-			}
-			if err := waitForActiveKubelet(); err != nil {
-				return errors.Wrap(err, "waiting for kubelet on the kubeadm-selected endpoint")
-			}
-			if err := kmsReadiness.wait(localApiServerReadinessEndpoint, 30*time.Second); err != nil {
-				return errors.Wrap(err, "checking local API readiness after switching kubelet endpoints")
+			restoreEndpoint = func() error {
+				fmt.Println("Restoring the kubeadm-selected kubelet endpoint")
+				if err := exec.Command(utils.ApiclientBinary, "set", "kubernetes.api-server="+kubeletAPIServer).Run(); err != nil {
+					return err
+				}
+				return waitForActiveKubelet()
 			}
 		}
+		err = kmsReadiness.bootstrapKubelet(localApiServerReadinessEndpoint, 5*time.Minute, startKubelet, restoreEndpoint)
+	}
+	if err != nil {
+		return err
 	}
 
 	err = utils.WaitFor200(discoveryAPIServer+"/healthz", 30*time.Second)
