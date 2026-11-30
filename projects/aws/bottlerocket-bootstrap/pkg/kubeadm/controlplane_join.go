@@ -75,8 +75,7 @@ func controlPlaneJoin() error {
 		}
 	}
 
-	// Start the control plane while kubelet is still in standalone mode. The
-	// local API server must be ready before kubelet begins TLS bootstrap against it.
+	// Start the control plane while kubelet is still in standalone mode.
 	podDefinitions, err := utils.EnableStaticPods(staticPodManifestsPath)
 	if err != nil {
 		return errors.Wrap(err, "Error enabling static pods")
@@ -90,17 +89,24 @@ func controlPlaneJoin() error {
 	localApiServerReadinessEndpoint, err := getLocalApiServerReadinessEndpoint()
 	if err != nil {
 		fmt.Printf("unable to get local apiserver readiness endpoint, falling back to localhost:6443. caused by: %s", err.Error())
-		localApiServerReadinessEndpoint = "https://localhost:6443/healthz"
+		localApiServerReadinessEndpoint = "https://localhost:6443/readyz"
 	}
 
-	err = utils.WaitFor200(localApiServerReadinessEndpoint, 30*time.Second)
+	initialAPIServer := kubeletAPIServer
+	kmsReadiness, err := pendingKMSReadiness(localApiServerReadinessEndpoint, discoveryAPIServer)
 	if err != nil {
 		return err
+	}
+	if kmsReadiness != nil {
+		// A node-local KMS provider can depend on a DaemonSet and a projected
+		// service account token. Register through a ready API so kubelet can run it.
+		fmt.Println("Local KMS provider is pending; using the ready discovery API for kubelet registration")
+		initialAPIServer = discoveryAPIServer
 	}
 
 	args := []string{
 		"set",
-		"kubernetes.api-server=" + kubeletAPIServer,
+		"kubernetes.api-server=" + initialAPIServer,
 		"kubernetes.cluster-certificate=" + b64CA,
 		"kubernetes.cluster-dns-ip=" + dns,
 		"kubernetes.bootstrap-token=" + token,
@@ -116,12 +122,30 @@ func controlPlaneJoin() error {
 
 	cmd = exec.Command(utils.ApiclientBinary, args...)
 	if err := cmd.Run(); err != nil {
-		return errors.Wrapf(err, "Error running command: %v", cmd)
+		return errors.Wrap(err, "configuring kubelet for TLS bootstrap")
 	}
 
 	err = waitForActiveKubelet()
 	if err != nil {
 		return errors.Wrap(err, "Error waiting for kubelet to come up")
+	}
+
+	if kmsReadiness != nil {
+		if err := kmsReadiness.wait(localApiServerReadinessEndpoint, 5*time.Minute); err != nil {
+			return errors.Wrap(err, "waiting for the local API after kubelet registration")
+		}
+		if initialAPIServer != kubeletAPIServer {
+			fmt.Println("Local API is ready; restoring the kubeadm-selected kubelet endpoint")
+			if err := exec.Command(utils.ApiclientBinary, "set", "kubernetes.api-server="+kubeletAPIServer).Run(); err != nil {
+				return errors.Wrap(err, "restoring the kubeadm-selected kubelet endpoint")
+			}
+			if err := waitForActiveKubelet(); err != nil {
+				return errors.Wrap(err, "waiting for kubelet on the kubeadm-selected endpoint")
+			}
+			if err := kmsReadiness.wait(localApiServerReadinessEndpoint, 30*time.Second); err != nil {
+				return errors.Wrap(err, "checking local API readiness after switching kubelet endpoints")
+			}
+		}
 	}
 
 	err = utils.WaitFor200(discoveryAPIServer+"/healthz", 30*time.Second)
