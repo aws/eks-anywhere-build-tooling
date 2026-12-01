@@ -151,19 +151,7 @@ func controlPlaneJoin() error {
 		return err
 	}
 
-	k8s131Compare, err := kubeadmVersion.Compare("1.31.0")
-	if err != nil {
-		return errors.Wrap(err, "Error comparing kubeadm version with v1.31.0")
-	}
-
-	// finish kubeadm
-	skipPhasesArgs := "preflight,control-plane-prepare,kubelet-start,control-plane-join/etcd"
-	// 'kubelet-wait-bootstrap' phase was introduced only in 1.31, skip the phase for 1.31 and above
-	if k8s131Compare != -1 {
-		skipPhasesArgs = fmt.Sprintf("%s,%s", skipPhasesArgs, "kubelet-wait-bootstrap")
-	}
-
-	cmd = exec.Command(kubeadmBinary, utils.LogVerbosity, "join", "--skip-phases", skipPhasesArgs,
+	cmd = exec.Command(kubeadmBinary, utils.LogVerbosity, "join", "--skip-phases", controlPlaneJoinSkipPhases(kubeadmVersion),
 		"--config", kubeadmJoinFile)
 	if err := cmd.Run(); err != nil {
 		return errors.Wrapf(err, "Error running command: %v", cmd)
@@ -178,12 +166,26 @@ func controlPlaneJoin() error {
 	// to ensure the control plane join phase (including etcd promotion) finishes successfully.
 	if kubeadmEtcdJoinCmd != nil {
 		fmt.Println("⏳ Waiting for kubeadm to finish...")
-		if err := cmd.Wait(); err != nil {
-			return errors.Wrapf(err, "command failed: %v", cmd)
+		if err := kubeadmEtcdJoinCmd.Wait(); err != nil {
+			return errors.Wrapf(err, "command failed: %v", kubeadmEtcdJoinCmd)
 		}
 	}
 
+	fmt.Println("Control plane join completed")
 	return nil
+}
+
+func controlPlaneJoinSkipPhases(version *versionutil.Version) string {
+	const completed = "preflight,control-plane-prepare,kubelet-start,"
+	// In v1.35 ControlPlaneKubeletLocalMode became GA and the stacked etcd
+	// join uses the top-level phase exclusively.
+	if version.AtLeast(versionutil.MajorMinor(1, 35)) {
+		return completed + "etcd-join,kubelet-wait-bootstrap"
+	}
+	if version.AtLeast(versionutil.MajorMinor(1, 31)) {
+		return completed + "control-plane-join/etcd,kubelet-wait-bootstrap"
+	}
+	return completed + "control-plane-join/etcd"
 }
 
 func joinLocalEtcd(version *versionutil.Version) (*exec.Cmd, error) {
