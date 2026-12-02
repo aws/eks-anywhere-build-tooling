@@ -75,8 +75,7 @@ func controlPlaneJoin() error {
 		}
 	}
 
-	// Start the control plane while kubelet is still in standalone mode. The
-	// local API server must be ready before kubelet begins TLS bootstrap against it.
+	// Start the control plane while kubelet is still in standalone mode.
 	podDefinitions, err := utils.EnableStaticPods(staticPodManifestsPath)
 	if err != nil {
 		return errors.Wrap(err, "Error enabling static pods")
@@ -90,17 +89,24 @@ func controlPlaneJoin() error {
 	localApiServerReadinessEndpoint, err := getLocalApiServerReadinessEndpoint()
 	if err != nil {
 		fmt.Printf("unable to get local apiserver readiness endpoint, falling back to localhost:6443. caused by: %s", err.Error())
-		localApiServerReadinessEndpoint = "https://localhost:6443/healthz"
+		localApiServerReadinessEndpoint = "https://localhost:6443/readyz"
 	}
 
-	err = utils.WaitFor200(localApiServerReadinessEndpoint, 30*time.Second)
+	initialAPIServer := kubeletAPIServer
+	kmsReadiness, err := pendingKMSReadiness(localApiServerReadinessEndpoint, discoveryAPIServer)
 	if err != nil {
 		return err
+	}
+	if kmsReadiness != nil {
+		// A node-local KMS provider can depend on a DaemonSet and a projected
+		// service account token. Register through a ready API so kubelet can run it.
+		fmt.Println("Local KMS provider is pending; using the ready discovery API for kubelet registration")
+		initialAPIServer = discoveryAPIServer
 	}
 
 	args := []string{
 		"set",
-		"kubernetes.api-server=" + kubeletAPIServer,
+		"kubernetes.api-server=" + initialAPIServer,
 		"kubernetes.cluster-certificate=" + b64CA,
 		"kubernetes.cluster-dns-ip=" + dns,
 		"kubernetes.bootstrap-token=" + token,
@@ -114,14 +120,30 @@ func controlPlaneJoin() error {
 		args = append(args, "settings.kubernetes.server-key="+kubeletTlsConfig.KubeletServingPrivateKey)
 	}
 
-	cmd = exec.Command(utils.ApiclientBinary, args...)
-	if err := cmd.Run(); err != nil {
-		return errors.Wrapf(err, "Error running command: %v", cmd)
+	startKubelet := func() error {
+		if err := exec.Command(utils.ApiclientBinary, args...).Run(); err != nil {
+			return errors.Wrap(err, "configuring kubelet for TLS bootstrap")
+		}
+		return waitForActiveKubelet()
 	}
 
-	err = waitForActiveKubelet()
+	if kmsReadiness == nil {
+		err = startKubelet()
+	} else {
+		var restoreEndpoint func() error
+		if initialAPIServer != kubeletAPIServer {
+			restoreEndpoint = func() error {
+				fmt.Println("Restoring the kubeadm-selected kubelet endpoint")
+				if err := exec.Command(utils.ApiclientBinary, "set", "kubernetes.api-server="+kubeletAPIServer).Run(); err != nil {
+					return err
+				}
+				return waitForActiveKubelet()
+			}
+		}
+		err = kmsReadiness.bootstrapKubelet(localApiServerReadinessEndpoint, 5*time.Minute, startKubelet, restoreEndpoint)
+	}
 	if err != nil {
-		return errors.Wrap(err, "Error waiting for kubelet to come up")
+		return err
 	}
 
 	err = utils.WaitFor200(discoveryAPIServer+"/healthz", 30*time.Second)
@@ -129,19 +151,7 @@ func controlPlaneJoin() error {
 		return err
 	}
 
-	k8s131Compare, err := kubeadmVersion.Compare("1.31.0")
-	if err != nil {
-		return errors.Wrap(err, "Error comparing kubeadm version with v1.31.0")
-	}
-
-	// finish kubeadm
-	skipPhasesArgs := "preflight,control-plane-prepare,kubelet-start,control-plane-join/etcd"
-	// 'kubelet-wait-bootstrap' phase was introduced only in 1.31, skip the phase for 1.31 and above
-	if k8s131Compare != -1 {
-		skipPhasesArgs = fmt.Sprintf("%s,%s", skipPhasesArgs, "kubelet-wait-bootstrap")
-	}
-
-	cmd = exec.Command(kubeadmBinary, utils.LogVerbosity, "join", "--skip-phases", skipPhasesArgs,
+	cmd = exec.Command(kubeadmBinary, utils.LogVerbosity, "join", "--skip-phases", controlPlaneJoinSkipPhases(kubeadmVersion),
 		"--config", kubeadmJoinFile)
 	if err := cmd.Run(); err != nil {
 		return errors.Wrapf(err, "Error running command: %v", cmd)
@@ -156,12 +166,26 @@ func controlPlaneJoin() error {
 	// to ensure the control plane join phase (including etcd promotion) finishes successfully.
 	if kubeadmEtcdJoinCmd != nil {
 		fmt.Println("⏳ Waiting for kubeadm to finish...")
-		if err := cmd.Wait(); err != nil {
-			return errors.Wrapf(err, "command failed: %v", cmd)
+		if err := kubeadmEtcdJoinCmd.Wait(); err != nil {
+			return errors.Wrapf(err, "command failed: %v", kubeadmEtcdJoinCmd)
 		}
 	}
 
+	fmt.Println("Control plane join completed")
 	return nil
+}
+
+func controlPlaneJoinSkipPhases(version *versionutil.Version) string {
+	const completed = "preflight,control-plane-prepare,kubelet-start,"
+	// In v1.35 ControlPlaneKubeletLocalMode became GA and the stacked etcd
+	// join uses the top-level phase exclusively.
+	if version.AtLeast(versionutil.MajorMinor(1, 35)) {
+		return completed + "etcd-join,kubelet-wait-bootstrap"
+	}
+	if version.AtLeast(versionutil.MajorMinor(1, 31)) {
+		return completed + "control-plane-join/etcd,kubelet-wait-bootstrap"
+	}
+	return completed + "control-plane-join/etcd"
 }
 
 func joinLocalEtcd(version *versionutil.Version) (*exec.Cmd, error) {
