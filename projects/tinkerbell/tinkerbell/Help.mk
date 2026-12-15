@@ -30,6 +30,9 @@ tink-agent/images/push: ## Builds/pushes `tink-agent/images/push`
 helm/build: ## Build helm chart
 helm/push: ## Build helm chart and push to registry defined in IMAGE_REPO.
 
+##@ Fetch Binary Targets
+tinkerbell/smee/internal/ipxe/binary/file/snponly-x86_64.efi: ## Fetch `tinkerbell/smee/internal/ipxe/binary/file/snponly-x86_64.efi`
+
 ##@ Checksum Targets
 checksums: ## Update checksums file based on currently built binaries.
 validate-checksums: # Validate checksums of currently built binaries against checksums file.

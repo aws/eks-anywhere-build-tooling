@@ -16,12 +16,12 @@ BINARY_PLATFORMS?=linux/$(BUILDER_PLATFORM_ARCH)
 # but the smee import is going to reguire them so we 
 # create empty files
 FAKE_BINARY_TARGETS=$(OUTPUT_BIN_DIR)/linux-amd64/ipxe.iso $(OUTPUT_BIN_DIR)/linux-amd64/ipxe-efi.img
-BINARY_TARGETS_AMD64=$(OUTPUT_BIN_DIR)/linux-amd64/ipxe.efi $(OUTPUT_BIN_DIR)/linux-amd64/undionly.kpxe $(FAKE_BINARY_TARGETS)
+BINARY_TARGETS_AMD64=$(OUTPUT_BIN_DIR)/linux-amd64/ipxe.efi $(OUTPUT_BIN_DIR)/linux-amd64/snponly.efi $(OUTPUT_BIN_DIR)/linux-amd64/undionly.kpxe $(FAKE_BINARY_TARGETS)
 BINARY_TARGETS_ARM64=$(OUTPUT_BIN_DIR)/linux-arm64/snp.efi
 
 BINARY_TARGETS=$(if $(findstring amd64,$(BINARY_PLATFORMS)),$(BINARY_TARGETS_AMD64),) $(if $(findstring arm64,$(BINARY_PLATFORMS)),$(BINARY_TARGETS_ARM64),)
 
-SOURCE_DATE_EPOCH=$(shell git -C $(REPO) log -1 --format=%at)
+SOURCE_DATE_EPOCH=$(shell git -C $(REPO) log -1 --format=%at -- binary/script/ipxe.commit)
 
 HAS_LICENSES=false
 
@@ -55,7 +55,7 @@ $(FAKE_BINARY_TARGETS):
 
 # since we are yum installing, we need to run the docker container as root
 # To be reproducible:
-# - ipxe builds in a build timestamp, set that to the date from the ipxedust repo's last commit
+# - ipxe builds in a build timestamp, set that to the date of the iPXE source pin so adding a target preserves the timestamps of existing binaries
 # - ipxe also builds in a build_id which is based on a checksum from a number of the makefiles
 #   as well as some of the built .a files, such as blib.a. When the final ipxe binary is built
 #   debugging symbols and other unncessary data is stripped out, making reproducibilty easier

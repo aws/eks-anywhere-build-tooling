@@ -62,7 +62,45 @@ HELM_TAG=0.0.1-$(GIT_TAG)
 # Exclude from upgrade buildspec until migration is complete
 EXCLUDE_FROM_UPGRADE_BUILDSPEC=true
 
+# Smee serves the x86_64 client binary from either server architecture.
+PROJECT_DEPENDENCIES=eksa/tinkerbell/ipxedust
+BUILDSPEC_1_DEPENDS_ON_OVERRIDE=tinkerbell_ipxedust_linux_amd64
+# The unsplit checksum job builds the x86_64 firmware from this checkout.
+BUILDSPEC_1_PLATFORM=LINUX_CONTAINER
+IPXEDUST_PROJECT=../ipxedust
+IPXEDUST_BINARY=_output/bin/ipxedust/linux-amd64/snponly.efi
+SNPONLY_EFI=$(REPO)/smee/internal/ipxe/binary/file/snponly-x86_64.efi
+override PROJECT_DEPENDENCIES_TARGETS=$(SNPONLY_EFI)
+
+# Keep the dependency archive out of the Tinkerbell tarball license scan.
+BINARY_DEPS_DIR=$(REPO)/out/dependencies
+
 include $(BASE_DIRECTORY)/Common.mk
+
+# Presubmits and checksum jobs run before a new ipxedust archive is published.
+# Build on their native amd64 host. Release jobs use the staged amd64 archive.
+ifeq ($(filter release,$(MAKECMDGOALS))$(BUILDER_PLATFORM_ARCH),amd64)
+SNPONLY_SOURCE=$(IPXEDUST_PROJECT)/$(IPXEDUST_BINARY)
+$(SNPONLY_EFI): $(GIT_PATCH_TARGET) $(IPXEDUST_PROJECT)/CHECKSUMS
+	$(MAKE) -C $(IPXEDUST_PROJECT) $(IPXEDUST_BINARY) BINARY_PLATFORMS=linux/amd64 \
+		CLONE_URL="$(call GET_CLONE_URL,tinkerbell,ipxedust)" PROJECT_PATH=projects/tinkerbell/ipxedust
+else
+SNPONLY_SOURCE=$(BINARY_DEPS_DIR)/linux-amd64/$(PROJECT_DEPENDENCIES)/snponly.efi
+$(SNPONLY_EFI): $(GIT_PATCH_TARGET) $(IPXEDUST_PROJECT)/CHECKSUMS
+	$(BUILD_LIB)/fetch_binaries.sh $(BINARY_DEPS_DIR) amd64/$(PROJECT_DEPENDENCIES) $(ARTIFACTS_BUCKET) $(LATEST) $(RELEASE_BRANCH)
+endif
+	expected=$$(awk '$$2 == "$(IPXEDUST_BINARY)" {print $$1}' $(IPXEDUST_PROJECT)/CHECKSUMS); \
+		printf '%s  %s\n' "$$expected" "$(SNPONLY_SOURCE)" | sha256sum -c -
+	cp $(SNPONLY_SOURCE) $@
+
+$(OUTPUT_DIR)/IPXE_ATTRIBUTION.txt: $(IPXEDUST_PROJECT)/ATTRIBUTION.txt
+	mkdir -p $(@D)
+	cp $< $@
+
+$(GATHER_LICENSES_TARGETS): $(OUTPUT_DIR)/IPXE_ATTRIBUTION.txt
+
+# go mod vendor loads the embedded files before compilation and license collection.
+$(GO_MOD_DOWNLOAD_TARGETS): $(SNPONLY_EFI)
 
 # tinkerbell requires glibc base for ipmitool (bmclib BMC operations)
 tinkerbell/images/%: BASE_IMAGE_NAME=eks-distro-minimal-base-glibc
