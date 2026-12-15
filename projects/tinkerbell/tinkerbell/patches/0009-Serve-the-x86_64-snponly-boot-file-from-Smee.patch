@@ -1,0 +1,47 @@
+From 7248ee499fb9d8a2a64ac50edd720a92603d223c Mon Sep 17 00:00:00 2001
+From: Howard Cao <junecao@amazon.com>
+Date: Tue, 15 Dec 2026 23:31:07 +0000
+Subject: [PATCH] Serve the x86_64 snponly boot file from Smee
+
+---
+ pkg/constant/constant.go                 | 2 ++
+ smee/internal/ipxe/binary/file/binary.go | 6 ++++++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/pkg/constant/constant.go b/pkg/constant/constant.go
+index 4f3320acadda..f8a30f8d2654 100644
+--- a/pkg/constant/constant.go
++++ b/pkg/constant/constant.go
+@@ -19,6 +19,8 @@ const (
+ 	IPXEBinarySNPARM64 IPXEBinary = "snp-arm64.efi"
+ 	// IPXEBinarySNPAMD64 is the Tinkerbell built and embedded iPXE binary for UEFI x86_64 architectures using iPXE's Simple Network Protocol (SNP).
+ 	IPXEBinarySNPAMD64 IPXEBinary = "snp-x86_64.efi"
++	// IPXEBinarySNPOnlyAMD64 uses only the firmware interface that chainloaded iPXE.
++	IPXEBinarySNPOnlyAMD64 IPXEBinary = "snponly-x86_64.efi"
+ 	// IPXEBinaryUndionlyKPXE is the Tinkerbell built and embedded iPXE binary for BIOS x86 architectures.
+ 	IPXEBinaryUndionlyKPXE IPXEBinary = "undionly.kpxe"
+ 	// IPXEBinaryISOEFIAMD64 is the Tinkerbell built and embedded iPXE binary for UEFI x86_64 architectures in ISO format.
+diff --git a/smee/internal/ipxe/binary/file/binary.go b/smee/internal/ipxe/binary/file/binary.go
+index a28ddf7d6dda..1501103c9551 100644
+--- a/smee/internal/ipxe/binary/file/binary.go
++++ b/smee/internal/ipxe/binary/file/binary.go
+@@ -30,6 +30,11 @@ var SNPARM64 []byte
+ //go:embed snp-x86_64.efi
+ var SNPAMD64 []byte
+ 
++// SNPOnlyAMD64 is the x86_64 UEFI binary for the chainloading NIC.
++//
++//go:embed snponly-x86_64.efi
++var SNPOnlyAMD64 []byte
++
+ // IpxeISO is the iPXE ISO image.
+ //
+ //go:embed ipxe.iso
+@@ -53,6 +58,7 @@ var Files = map[string][]byte{
+ 	constant.IPXEBinaryIPXEEFI.String():      IpxeEFI,
+ 	constant.IPXEBinarySNPARM64.String():     SNPARM64,
+ 	constant.IPXEBinarySNPAMD64.String():     SNPAMD64,
++	constant.IPXEBinarySNPOnlyAMD64.String(): SNPOnlyAMD64,
+ 	constant.IPXEBinaryISOEFIAMD64.String():  IpxeISO,
+ 	constant.IPXEBinaryIMGEFIAMD64.String():  IpxeIMG,
+ }
