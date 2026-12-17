@@ -14,7 +14,6 @@ patch-repo: ## Patch upstream repo with patches in patches directory
 ##@ Binary Targets
 binaries: ## Build all binaries: `` for `linux/amd64`
 _output/bin/ipxedust/linux-amd64/ipxe.efi: ## Build `_output/bin/ipxedust/linux-amd64/ipxe.efi`
-_output/bin/ipxedust/linux-amd64/snponly.efi: ## Build `_output/bin/ipxedust/linux-amd64/snponly.efi`
 _output/bin/ipxedust/linux-amd64/undionly.kpxe: ## Build `_output/bin/ipxedust/linux-amd64/undionly.kpxe`
 _output/bin/ipxedust/linux-amd64/ipxe.iso: ## Build `_output/bin/ipxedust/linux-amd64/ipxe.iso`
 _output/bin/ipxedust/linux-amd64/ipxe-efi.img: ## Build `_output/bin/ipxedust/linux-amd64/ipxe-efi.img`
@@ -36,7 +35,6 @@ run-in-docker/clean: ## Run `clean` in docker builder container
 run-in-docker/clean-go-cache: ## Run `clean-go-cache` in docker builder container
 run-in-docker/validate-checksums: ## Run `validate-checksums` in docker builder container
 run-in-docker/_output/bin/ipxedust/linux-amd64/ipxe.efi: ## Run `_output/bin/ipxedust/linux-amd64/ipxe.efi` in docker builder container
-run-in-docker/_output/bin/ipxedust/linux-amd64/snponly.efi: ## Run `_output/bin/ipxedust/linux-amd64/snponly.efi` in docker builder container
 run-in-docker/_output/bin/ipxedust/linux-amd64/undionly.kpxe: ## Run `_output/bin/ipxedust/linux-amd64/undionly.kpxe` in docker builder container
 run-in-docker/_output/bin/ipxedust/linux-amd64/ipxe.iso: ## Run `_output/bin/ipxedust/linux-amd64/ipxe.iso` in docker builder container
 run-in-docker/_output/bin/ipxedust/linux-amd64/ipxe-efi.img: ## Run `_output/bin/ipxedust/linux-amd64/ipxe-efi.img` in docker builder container
