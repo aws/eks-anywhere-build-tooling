@@ -886,7 +886,17 @@ batch:
         variables:
           PROJECT_PATH: projects/tinkerbell/tink
           CLONE_URL: https://git-codecommit.us-west-2.amazonaws.com/v1/repos/tinkerbell.tink
+    - identifier: tinkerbell_tinkerbell_firmware
+      buildspec: projects/tinkerbell/tinkerbell/buildspecs/firmware.yml
+      env:
+        type: LINUX_CONTAINER
+        compute-type: BUILD_GENERAL1_LARGE
+        variables:
+          PROJECT_PATH: projects/tinkerbell/tinkerbell
+          CLONE_URL: https://git-codecommit.us-west-2.amazonaws.com/v1/repos/tinkerbell.tinkerbell
     - identifier: tinkerbell_tinkerbell_linux_amd64
+      depend-on:
+        - tinkerbell_tinkerbell_firmware
       env:
         type: LINUX_CONTAINER
         compute-type: BUILD_GENERAL1_LARGE
@@ -898,6 +908,8 @@ batch:
           IMAGE_TAG_SUFFIX: -amd64
           HAS_HELM_CHART: "false"
     - identifier: tinkerbell_tinkerbell_linux_arm64
+      depend-on:
+        - tinkerbell_tinkerbell_firmware
       env:
         type: ARM_CONTAINER
         compute-type: BUILD_GENERAL1_LARGE

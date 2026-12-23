@@ -26,5 +26,6 @@ COPY --from=ipmitool-builder /newroot /
 COPY _output/bin/tinkerbell/$TARGETOS-$TARGETARCH/tinkerbell /tinkerbell
 COPY _output/LICENSES /LICENSES
 COPY ATTRIBUTION.txt /ATTRIBUTION.txt
+COPY _output/IPXE_ATTRIBUTION.txt /IPXE_ATTRIBUTION.txt
 
 ENTRYPOINT ["/tinkerbell"]
