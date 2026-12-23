@@ -34,8 +34,15 @@ EXTRA_GO_LDFLAGS=-X main.version=$(VERSION)
 IMAGE_BUILD_ARGS=
 
 # Build configuration
-BUILDSPECS=$(BUILDSPECS_FOR_COMBINE_IMAGES)
+BUILDSPECS=projects/$(COMPONENT)/buildspecs/firmware.yml $(BUILDSPECS_FOR_COMBINE_IMAGES)
+BUILDSPEC_1_PLATFORM=LINUX_CONTAINER
 BUILDSPEC_1_COMPUTE_TYPE=BUILD_GENERAL1_LARGE
+BUILDSPEC_1_VARS_KEYS=
+BUILDSPEC_2_VARS_KEYS=IMAGE_PLATFORMS
+BUILDSPEC_2_VARS_VALUES=IMAGE_PLATFORMS
+BUILDSPEC_2_COMPUTE_TYPE=BUILD_GENERAL1_LARGE
+BUILDSPEC_2_DEPENDS_ON_OVERRIDE=BUILDSPEC_1
+BUILDSPEC_3_DEPENDS_ON_OVERRIDE=BUILDSPEC_2
 
 HAS_S3_ARTIFACTS=true
 
@@ -63,6 +70,46 @@ HELM_TAG=0.0.1-$(GIT_TAG)
 EXCLUDE_FROM_UPGRADE_BUILDSPEC=true
 
 include $(BASE_DIRECTORY)/Common.mk
+
+SNPONLY_NAME=snponly-x86_64.efi
+IPXE_DIR=$(REPO)/smee/internal/ipxe/binary/file
+SNPONLY_FIRMWARE=$(IPXE_DIR)/$(SNPONLY_NAME)
+SNPONLY_BUILD_DIR=$(OUTPUT_DIR)/firmware
+SNPONLY_S3_URI=$(ARTIFACTS_BUCKET)/$(ARTIFACTS_UPLOAD_PATH)/firmware/$(GIT_HASH)/$(SNPONLY_NAME)
+SNPONLY_BUILDER=$(BASE_IMAGE_REPO)/builder-base:$(shell cat $(BASE_DIRECTORY)/BUILDER_BASE_AL2023_TAG_FILE)
+
+# Both release jobs consume the x86 producer's output. Independent builds
+# (including Prow and checksums) compile the firmware from their own checkout.
+SNPONLY_RELEASE_BUILD=$(and $(filter true,$(CODEBUILD_CI)),$(filter release,$(MAKECMDGOALS)))
+
+# Revalidate on reused workers. BuildKit caches identical inputs, and the
+# embed file keeps its timestamp when the verified bytes are unchanged.
+.PHONY: force-snponly
+$(SNPONLY_FIRMWARE): $(GIT_PATCH_TARGET) docker/firmware/Dockerfile $(BASE_DIRECTORY)/BUILDER_BASE_AL2023_TAG_FILE force-snponly
+	mkdir -p $(SNPONLY_BUILD_DIR)
+ifneq ($(SNPONLY_RELEASE_BUILD),)
+	aws s3 cp "$(SNPONLY_S3_URI)" "$(SNPONLY_BUILD_DIR)/$(SNPONLY_NAME)" --only-show-errors
+else
+	USE_BUILDX=$(if $(filter true,$(BUILDCTL_AVAILABLE)),false,true) $(BUILD_LIB)/buildkit.sh build \
+		--frontend dockerfile.v0 --opt platform=linux/amd64 --opt build-arg:BUILDER_IMAGE=$(SNPONLY_BUILDER) \
+		--local dockerfile=docker/firmware --local context=$(IPXE_DIR) \
+		--output type=local,dest=$(SNPONLY_BUILD_DIR)
+endif
+	cd $(SNPONLY_BUILD_DIR) && awk '$$2 == "./$(SNPONLY_NAME)"' $(abspath $(IPXE_DIR))/script/sha512sum.txt | sha512sum -c -
+	cmp -s $(SNPONLY_BUILD_DIR)/$(SNPONLY_NAME) $@ || mv $(SNPONLY_BUILD_DIR)/$(SNPONLY_NAME) $@
+
+$(BINARY_TARGETS) $(GATHER_LICENSES_TARGETS): $(SNPONLY_FIRMWARE)
+
+.PHONY: publish-snponly
+publish-snponly: $(SNPONLY_FIRMWARE)
+	aws s3 cp "$<" "$(SNPONLY_S3_URI)" --only-show-errors
+
+# Include the notices for the iPXE firmware embedded in the server.
+$(OUTPUT_DIR)/IPXE_ATTRIBUTION.txt: $(GIT_PATCH_TARGET)
+	mkdir -p $(@D)
+	cp $(REPO)/smee/internal/ipxe/binary/file/IPXE-LICENSES $@
+
+$(GATHER_LICENSES_TARGETS): $(OUTPUT_DIR)/IPXE_ATTRIBUTION.txt
 
 # tinkerbell requires glibc base for ipmitool (bmclib BMC operations)
 tinkerbell/images/%: BASE_IMAGE_NAME=eks-distro-minimal-base-glibc
